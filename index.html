@@ -75,6 +75,17 @@
             box-shadow: 0 8px 28px rgba(18, 26, 41, 0.08);
         }
 
+        .topbar,
+        #screen-timer > .timer-header {
+            transition: filter 0.22s ease, opacity 0.22s ease;
+        }
+
+        .app.timer-focus-active .topbar,
+        .app.timer-focus-active #screen-timer > .timer-header {
+            filter: blur(7px);
+            opacity: 0.32;
+        }
+
         .brand {
             display: flex;
             gap: 10px;
@@ -719,6 +730,16 @@
             transform: scale(1);
         }
 
+        .atmo-led.color-fade {
+            animation: atmoColorFade 0.45s ease;
+        }
+
+        @keyframes atmoColorFade {
+            0% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.52; transform: scale(0.96); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+
         .atmo-led.green {
             background: radial-gradient(circle at 38% 35%, #93f3be, #27a86b 58%, #1d7c4e 100%);
             box-shadow: 0 0 30px rgba(39, 168, 107, 0.52), 0 0 90px rgba(39, 168, 107, 0.35);
@@ -1038,11 +1059,13 @@
                 pieceCount: 0,
                 revealOrder: []
             },
-            showTime: true
+            showTime: true,
+            focusDismissed: false
         };
 
         const screenHome = document.getElementById('screen-home');
         const screenTimer = document.getElementById('screen-timer');
+        const appShell = document.querySelector('.app');
         const timerCards = document.getElementById('timerCards');
         const timerTitle = document.getElementById('timerTitle');
         const timerSubtitle = document.getElementById('timerSubtitle');
@@ -1157,7 +1180,6 @@
                 stopRunningState();
                 state.remainingMs = 0;
                 renderTimer();
-                alert('Zeit abgelaufen!');
             }
         }
 
@@ -1192,7 +1214,6 @@
                     stopRunningState();
                     state.interval.phaseRemainingMs = 0;
                     renderTimer();
-                    alert('Intervalltimer fertig!');
                     return;
                 }
                 if (restMs > 0) {
@@ -1233,6 +1254,7 @@
                     state.finishAt = null;
                 }
                 stopRunningState();
+                renderTimer();
                 return;
             }
 
@@ -1248,6 +1270,7 @@
             }
 
             state.running = true;
+            state.focusDismissed = false;
             startBtn.textContent = 'Pause';
             startBtn.classList.remove('start');
             startBtn.classList.add('pause');
@@ -1395,13 +1418,15 @@
             if (mode === 'ampel') {
                 const ms = Math.max(0, Number(remainingMs) || 0);
                 const duration = Math.max(1, Number(totalMs) || 1);
-                const redDeg = Math.min(360, (Math.min(duration, 2 * 60 * 1000) / duration) * 360);
-                const yellowDeg = Math.min(360, (Math.min(duration, 5 * 60 * 1000) / duration) * 360);
+                const redThresholdMs = duration * 0.10;
+                const yellowThresholdMs = duration * 0.25;
+                const redDeg = Math.min(360, (redThresholdMs / duration) * 360);
+                const yellowDeg = Math.min(360, (yellowThresholdMs / duration) * 360);
 
-                if (ms <= 2 * 60 * 1000) {
+                if (ms <= redThresholdMs) {
                     return `conic-gradient(#d94343 0deg ${deg}deg, rgba(217, 67, 67, 0.16) ${deg}deg 360deg)`;
                 }
-                if (ms <= 5 * 60 * 1000) {
+                if (ms <= yellowThresholdMs) {
                     return `conic-gradient(#d94343 0deg ${redDeg}deg, #f3b51c ${redDeg}deg ${deg}deg, rgba(243, 181, 28, 0.16) ${deg}deg 360deg)`;
                 }
                 return `conic-gradient(#d94343 0deg ${redDeg}deg, #f3b51c ${redDeg}deg ${yellowDeg}deg, #2da36a ${yellowDeg}deg ${deg}deg, rgba(45, 163, 106, 0.12) ${deg}deg 360deg)`;
@@ -1593,17 +1618,28 @@
 
             if (atmoMode) {
                 const remaining = Math.max(0, display.timeMs);
+                const total = Math.max(1, state.durationMs || 1);
+                const redThresholdMs = total * 0.10;
+                const yellowThresholdMs = total * 0.25;
                 let ledState = 'green';
                 let caption = 'Ruhige Arbeitszeit';
-                if (remaining <= 0) {
+                if (remaining <= redThresholdMs) {
                     ledState = 'red';
-                    caption = 'Zeit ist abgelaufen';
-                } else if (remaining <= 5 * 60 * 1000) {
+                    caption = '';
+                } else if (remaining <= yellowThresholdMs) {
                     ledState = 'yellow';
-                    caption = 'Letzte 5 Minuten';
+                    caption = '';
+                }
+
+                const previousLedState = atmoLed.dataset.state;
+                if (previousLedState && previousLedState !== ledState) {
+                    atmoLed.classList.remove('color-fade');
+                    void atmoLed.offsetWidth;
+                    atmoLed.classList.add('color-fade');
                 }
                 atmoLed.classList.remove('green', 'yellow', 'red');
                 atmoLed.classList.add(ledState);
+                atmoLed.dataset.state = ledState;
                 atmoCaption.textContent = caption;
             }
 
@@ -1619,6 +1655,7 @@
 
             minusMinuteBtn.hidden = !state.running;
             plusMinuteBtn.hidden = !state.running;
+            appShell.classList.toggle('timer-focus-active', state.view === 'timer' && state.running && !state.focusDismissed);
         }
 
         function selectTimer(type) {
@@ -1662,6 +1699,14 @@
         resetBtn.addEventListener('click', resetTimer);
         minusMinuteBtn.addEventListener('click', () => adjustRunningTimerByMinute(-1));
         plusMinuteBtn.addEventListener('click', () => adjustRunningTimerByMinute(1));
+        appShell.addEventListener('pointerdown', (event) => {
+            if (!state.running) return;
+            if (state.focusDismissed) return;
+            if (state.view !== 'timer') return;
+            if (event.target.closest('.timer-stage')) return;
+            state.focusDismissed = true;
+            renderTimer();
+        });
         showTimeToggle.addEventListener('change', () => {
             state.showTime = showTimeToggle.checked;
             renderTimer();
